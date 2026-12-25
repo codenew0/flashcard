@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "description": "語学フラッシュカードアプリ",
   "scripts": {
-    "dev": "npx wrangler pages dev public --compatibility-flag=nodejs_compat",
+    "dev": "npx wrangler pages dev public --compatibility-flag=nodejs_compat --r2 IMAGES",
     "deploy": "npx wrangler pages deploy public"
   },
   "devDependencies": {

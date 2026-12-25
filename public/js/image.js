@@ -5,10 +5,18 @@ function imgQuery(w) {
   return w.lang === 'en' ? w.word : (w.translations?.en || w.word);
 }
 
+// 画像URLからPixabayの画像IDを取り出す（/img/123 または旧形式の cdn.pixabay.com/…-123_640.jpg）
+function pixabayId(url) {
+  return /^\/img\/(\d+)$/.exec(url || '')?.[1]
+    || /^https:\/\/cdn\.pixabay\.com\/.*-(\d+)_\d+\.\w+$/.exec(url || '')?.[1]
+    || '';
+}
+
+// 画像はサーバー側でR2に保存され、url は /img/ID になる。idを渡すとその画像を優先する。
 // { url, index, total } を返す。該当なしは url: null、通信エラーは null
-async function getImg(query, skip = 0) {
+async function getImg(query, skip = 0, id = '') {
   try {
-    const res = await fetch(`/api/image?q=${encodeURIComponent(query)}&skip=${skip}`);
+    const res = await fetch(`/api/image?q=${encodeURIComponent(query)}&skip=${skip}` + (id ? `&id=${id}` : ''));
     if (!res.ok) throw new Error('HTTP ' + res.status);
     return await res.json();
   } catch (e) {
@@ -32,7 +40,7 @@ const autoTried = new Set();
 async function autoLoadImage(w) {
   if (autoTried.has(w.id)) return;
   autoTried.add(w.id);
-  const reached = await loadImage(w.id, w.imageSkip || 0, null);
+  const reached = await loadImage(w.id, w.imageSkip || 0, null, pixabayId(w.imageUrl));
   if (!reached) setTimeout(() => autoTried.delete(w.id), 30000);
 }
 
@@ -49,6 +57,7 @@ function imgBoxHtml(w) {
       <img src="${esc(w.imageUrl)}" alt="${esc(w.word)}"
         onerror="imgErr(this, '${esc(w.id)}')">
       <button class="next-img-btn" onclick="event.stopPropagation();nextImage('${esc(w.id)}')" title="次の画像">&#8635;</button>
+      <a class="img-credit" href="https://pixabay.com/" target="_blank" rel="noopener" onclick="event.stopPropagation()">Pixabay</a>
     </div>`;
   }
   return `<div class="fc-img-box">${noImgHtml(w.id, w.word)}</div>`;
@@ -58,14 +67,14 @@ const imgBusy = new Set(); // 連打による多重リクエストを防ぐ
 
 // skip番目の画像を取得して単語に設定する。doneMsg が null なら通知しない。
 // 検索自体ができたら（該当なしも含めて）true を返す
-async function loadImage(wordId, skip, doneMsg) {
+async function loadImage(wordId, skip, doneMsg, id = '') {
   const w = words.find(x => x.id === wordId);
   if (!w || imgBusy.has(wordId)) return false;
   imgBusy.add(wordId);
   const btn = document.getElementById('retry-' + wordId);
   if (btn) { btn.textContent = '取得中...'; btn.disabled = true; }
 
-  const result = await getImg(imgQuery(w), skip);
+  const result = await getImg(imgQuery(w), skip, id);
   imgBusy.delete(wordId);
 
   if (result?.url) {
@@ -95,4 +104,12 @@ function retryImage(wordId) {
 function nextImage(wordId) {
   const w = words.find(x => x.id === wordId);
   if (w) return loadImage(wordId, (w.imageSkip || 0) + 1, '画像を変更しました');
+}
+
+// 以前の形式（Pixabayへの直リンク）で保存された画像を、R2に保存したものへ順番に切り替える
+async function migrateImages() {
+  for (const w of words.filter(x => /^https:\/\/([\w-]+\.)?pixabay\.com\//.test(x.imageUrl || ''))) {
+    if (!await loadImage(w.id, w.imageSkip || 0, null, pixabayId(w.imageUrl))) return; // 失敗したら次回の起動時に続ける
+    await new Promise(r => setTimeout(r, 4000)); // Pixabayの連続アクセス制限を避ける
+  }
 }

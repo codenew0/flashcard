@@ -25,7 +25,7 @@ function normalizeWord(x) {
     deck: str(x.deck) || 'デフォルト',
     memo: str(x.memo),
     furigana: str(x.furigana),
-    imageUrl: /^https:\/\//.test(x.imageUrl) ? x.imageUrl : null,
+    imageUrl: /^(https:\/\/|\/img\/\d+$)/.test(x.imageUrl) ? x.imageUrl : null,
     imageSkip: num(x.imageSkip),
     stats: { c: Math.min(num(x.stats?.c), t), t },
   };
