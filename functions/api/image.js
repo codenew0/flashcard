@@ -18,10 +18,11 @@ function json(data, status = 200) {
   });
 }
 
-// 短時間に続けて検索すると429になるので、指定された秒数（Retry-After）だけ待って再試行する
+// 短時間に続けて検索すると429になるので、指定された秒数（Retry-After）だけ待って再試行する。
+// 待った直後に「あと1秒」と返ることもあるので、待ち時間の合計20秒・最大5回まで続ける
 async function callPixabay(key, query) {
   const params = new URLSearchParams({ key, image_type: 'photo', safesearch: 'true', ...query });
-  for (let retries = 1; ; retries--) {
+  for (let tries = 1, waited = 0; ; tries++) {
     const res = await fetch(`https://pixabay.com/api/?${params}`, { signal: AbortSignal.timeout(8000) });
     if (res.ok) {
       const hits = (await res.json()).hits || [];
@@ -31,7 +32,8 @@ async function callPixabay(key, query) {
     // 存在しないidを指定すると400になる
     if (query.id && res.status === 400 && message.includes('does not exist')) return [];
     const wait = Number(res.headers.get('Retry-After')) || 1;
-    if (!retries || wait > 10 || (res.status !== 429 && res.status < 500)) {
+    waited += wait;
+    if (tries >= 5 || waited > 20 || (res.status !== 429 && res.status < 500)) {
       console.error('Pixabay error', res.status, 'retry-after:', wait, message);
       throw new Error('pixabay');
     }
