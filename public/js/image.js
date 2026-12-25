@@ -25,6 +25,19 @@ async function getImg(query, skip = 0, id = '') {
   }
 }
 
+// Pixabayの回数制限で検索に10秒以上かかることがあるため、単語の入力中に先に検索しておく
+const prefetched = new Map(); // 検索語 → getImg の Promise
+function prefetchImg(query) {
+  if (query && !prefetched.has(query)) prefetched.set(query, getImg(query));
+}
+
+// 先に検索した結果があれば1回だけ使う。失敗していたら検索し直す
+async function firstImg(query) {
+  const early = prefetched.get(query);
+  prefetched.delete(query);
+  return (early && await early) || getImg(query);
+}
+
 // 画像なし時のプレースホルダーHTML
 function noImgHtml(id, word) {
   return `<div class="img-placeholder">
@@ -74,8 +87,11 @@ async function loadImage(wordId, skip, doneMsg, id = '') {
   const btn = document.getElementById('retry-' + wordId);
   if (btn) { btn.textContent = '取得中...'; btn.disabled = true; }
 
-  const result = await getImg(imgQuery(w), skip, id);
+  const query = imgQuery(w);
+  const result = await (skip || id ? getImg(query, skip, id) : firstImg(query));
   imgBusy.delete(wordId);
+  // 待っている間に単語が編集されたら、新しい検索語で取り直す
+  if (imgQuery(w) !== query) return loadImage(wordId, 0, doneMsg);
 
   if (result?.url) {
     const same = result.url === w.imageUrl;
@@ -85,6 +101,7 @@ async function loadImage(wordId, skip, doneMsg, id = '') {
     // 表示中のカードだけを更新する（めくった状態を保つため全体は描き直さない）
     const box = document.querySelector('#study-area .fc-img-box');
     if (box && studyQ[sIdx]?.id === wordId) box.outerHTML = imgBoxHtml(w);
+    if (document.getElementById('page-words').classList.contains('active')) renderList();
     if (doneMsg) showToast(same ? 'ほかの画像が見つかりませんでした' : doneMsg);
     return true;
   }

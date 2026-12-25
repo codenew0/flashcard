@@ -84,17 +84,10 @@ async function saveWord() {
     };
 
     // 新規・画像なし・検索語が変わったときだけ画像を取り直す（選んだ画像を保つため）
-    if (!old?.imageUrl || imgQuery(old) !== imgQuery(data)) {
-      btn.textContent = '画像検索中...';
-      const result = await getImg(imgQuery(data));
-      if (seq !== modalSeq) return;
-      if (result?.url) {
-        data.imageUrl = result.url;
-        data.imageSkip = result.index;
-      } else if (old && old.word !== word) {
-        data.imageUrl = null; // 別の単語になったので古い画像は使わない
-        data.imageSkip = 0;
-      }
+    const needsImage = !old?.imageUrl || imgQuery(old) !== imgQuery(data);
+    if (old && old.word !== word) {
+      data.imageUrl = null; // 別の単語になったので古い画像は使わない
+      data.imageSkip = 0;
     }
 
     let saved = old;
@@ -119,6 +112,8 @@ async function saveWord() {
       }
       renderCard();
     }
+    // 画像は保存後に裏で取得し、届いたらカードに表示する
+    if (needsImage) loadImage(saved.id, 0, null);
   } finally {
     if (seq === modalSeq || !document.getElementById('addModal').classList.contains('open')) resetSaveBtn();
   }

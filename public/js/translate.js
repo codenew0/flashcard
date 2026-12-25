@@ -114,5 +114,7 @@ function autoTrans() {
     }
     transJob = null;
     document.getElementById('transSpin').style.display = 'none';
+    // 新規追加なら、保存を待たずに画像を検索しておく
+    if (!editId) prefetchImg(lang === 'en' ? word : document.getElementById(TRANS_FIELDS.en).value.trim());
   });
 }
