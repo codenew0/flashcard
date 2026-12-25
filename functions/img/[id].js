@@ -1,18 +1,27 @@
 // functions/img/[id].js
-// R2に保存した画像を配信する: GET /img/PixabayのID
+// KVに保存した画像を配信する: GET /img/PixabayのID
 
-export async function onRequestGet({ params, env }) {
+import { readImage, fetchById } from '../api/image.js';
+
+export async function onRequestGet({ request, params, env }) {
   if (!/^\d{1,12}$/.test(params.id)) return new Response('Not found', { status: 404 });
   if (!env.IMAGES) return new Response('IMAGES not set', { status: 500 });
 
-  const obj = await env.IMAGES.get('images/' + params.id);
-  if (!obj) return new Response('Not found', { status: 404, headers: { 'Cache-Control': 'no-store' } });
-  return new Response(obj.body, {
+  let image = await readImage(env, params.id);
+  // KVは保存した直後（最大1分ほど）「まだない」と返すことがあるので、そのときはPixabayから取り直す
+  if (!image && env.PIXABAY_API_KEY && request.headers.get('Sec-Fetch-Site') !== 'cross-site') {
+    try {
+      image = await fetchById(env, params.id);
+    } catch (e) {
+      console.error('image refetch failed', e.name, e.message);
+      return new Response('Image error', { status: 502, headers: { 'Cache-Control': 'no-store' } });
+    }
+  }
+  if (!image) return new Response('Not found', { status: 404, headers: { 'Cache-Control': 'no-store' } });
+  return new Response(image.body, {
     headers: {
-      'Content-Type': obj.httpMetadata?.contentType || 'image/jpeg',
-      'Content-Length': String(obj.size),
+      'Content-Type': image.type,
       'X-Content-Type-Options': 'nosniff',
-      ETag: obj.httpEtag,
       // 同じIDの画像は変わらないので、長期間キャッシュしてよい
       'Cache-Control': 'public, max-age=31536000, immutable',
     },

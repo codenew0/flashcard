@@ -1,6 +1,6 @@
 // functions/api/image.js
-// Cloudflare Pages Functions - Pixabayで画像を検索し、R2に保存する
-// 必要な設定: 環境変数 PIXABAY_API_KEY、R2バインディング IMAGES
+// Cloudflare Pages Functions - Pixabayで画像を検索し、KVに保存する
+// 必要な設定: 環境変数 PIXABAY_API_KEY、KVバインディング IMAGES
 //
 // GET ?q=検索語&skip=何番目の画像か[&id=PixabayのID] → { url: '/img/ID', index, total }
 //   id があればその画像を優先し、Pixabayから消えていれば検索で代わりを探す
@@ -9,7 +9,7 @@
 // Pixabayの規約: 画像URLの恒久的な直リンクは禁止（自分のサーバーに保存する）、
 //                検索結果は24時間キャッシュする
 
-const DAY = 24 * 60 * 60 * 1000;
+const DAY = 24 * 60 * 60; // 秒
 
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), {
@@ -39,35 +39,61 @@ async function callPixabay(key, query) {
   }
 }
 
-// 検索結果をR2に24時間キャッシュする。refresh: true ならキャッシュを使わない
+// KVへの保存。無料枠の上限などで失敗しても、画像の表示は続けられるので止めない
+async function save(env, key, value, options) {
+  try {
+    await env.IMAGES.put(key, value, options);
+  } catch (e) {
+    console.error('KV put failed', e.message);
+  }
+}
+
+// 検索結果をKVに24時間キャッシュする。refresh: true ならキャッシュを使わない
 async function search(env, q, refresh = false) {
-  const cacheKey = 'search/' + encodeURIComponent(q.toLowerCase());
+  const cacheKey = 'search/' + q.toLowerCase();
   if (!refresh) {
-    const cached = await env.IMAGES.get(cacheKey);
-    if (cached && Date.now() - cached.uploaded.getTime() < DAY) return cached.json();
+    const cached = await env.IMAGES.get(cacheKey, 'json');
+    if (cached) return cached;
   }
   const hits = await callPixabay(env.PIXABAY_API_KEY, { q, per_page: '20', lang: 'en' });
-  await env.IMAGES.put(cacheKey, JSON.stringify(hits));
+  await save(env, cacheKey, JSON.stringify(hits), { expirationTtl: DAY });
   return hits;
 }
 
-// 画像をR2に保存する（保存済みなら何もしない）。成功したら true
-async function store(env, hit) {
-  const key = 'images/' + hit.id;
-  if (await env.IMAGES.head(key)) return true;
+// 保存済みの画像を { body, type } で返す。なければ null
+export async function readImage(env, id) {
+  const { value, metadata } = await env.IMAGES.getWithMetadata('images/' + id, 'stream');
+  return value && { body: value, type: metadata?.type || 'image/jpeg' };
+}
+
+async function isStored(env, id) {
+  const image = await readImage(env, id);
+  await image?.body.cancel(); // 有無だけ分かればよい
+  return !!image;
+}
+
+// 画像をダウンロードしてKVに保存し、{ body, type } を返す。失敗したら null
+async function download(env, hit) {
   const res = await fetch(hit.src, { signal: AbortSignal.timeout(10000) });
   const type = res.headers.get('Content-Type') || '';
   if (!res.ok || !/^image\/(jpeg|png|webp)\b/.test(type)) {
     console.error('image download failed', res.status, type);
-    return false;
+    return null;
   }
-  await env.IMAGES.put(key, await res.arrayBuffer(), { httpMetadata: { contentType: type } });
-  return true;
+  const body = await res.arrayBuffer();
+  await save(env, 'images/' + hit.id, body, { metadata: { type } });
+  return { body, type };
+}
+
+// PixabayのIDから画像を取り直す。Pixabayから消えていれば null
+export async function fetchById(env, id) {
+  const [hit] = await callPixabay(env.PIXABAY_API_KEY, { id });
+  return hit ? download(env, hit) : null;
 }
 
 export async function onRequestGet(context) {
   const { request, env } = context;
-  // 他サイトからの呼び出しを拒否（APIクォータとR2容量の無断使用対策）
+  // 他サイトからの呼び出しを拒否（APIクォータとKV容量の無断使用対策）
   if (request.headers.get('Sec-Fetch-Site') === 'cross-site') return json({ error: 'forbidden' }, 403);
 
   const params = new URL(request.url).searchParams;
@@ -85,9 +111,8 @@ export async function onRequestGet(context) {
 
   try {
     if (id) {
-      if (await env.IMAGES.head('images/' + id)) return json({ url: '/img/' + id, index: skip, total: 1 });
-      const [hit] = await callPixabay(env.PIXABAY_API_KEY, { id }); // 消えていれば検索に進む
-      if (hit && await store(env, hit)) return json({ url: '/img/' + id, index: skip, total: 1 });
+      // Pixabayから消えていれば検索に進む
+      if (await isStored(env, id) || await fetchById(env, id)) return json({ url: '/img/' + id, index: skip, total: 1 });
     }
 
     // キャッシュ内の画像URLは期限切れのことがあるので、保存に失敗したら1回だけ検索し直す
@@ -95,7 +120,8 @@ export async function onRequestGet(context) {
       const hits = await search(env, q, refresh);
       if (!hits.length) return json({ url: null, index: 0, total: 0 });
       const index = skip % hits.length; // 最後まで行ったら最初に戻る
-      if (await store(env, hits[index])) return json({ url: '/img/' + hits[index].id, index, total: hits.length });
+      const hit = hits[index];
+      if (await isStored(env, hit.id) || await download(env, hit)) return json({ url: '/img/' + hit.id, index, total: hits.length });
     }
   } catch (e) {
     console.error('image request failed', e.name, e.message);

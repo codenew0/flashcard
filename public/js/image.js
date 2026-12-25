@@ -12,7 +12,7 @@ function pixabayId(url) {
     || '';
 }
 
-// 画像はサーバー側でR2に保存され、url は /img/ID になる。idを渡すとその画像を優先する。
+// 画像はサーバー側でKVに保存され、url は /img/ID になる。idを渡すとその画像を優先する。
 // { url, index, total } を返す。該当なしは url: null、通信エラーは null
 async function getImg(query, skip = 0, id = '') {
   try {
@@ -106,7 +106,7 @@ function nextImage(wordId) {
   if (w) return loadImage(wordId, (w.imageSkip || 0) + 1, '画像を変更しました');
 }
 
-// 以前の形式（Pixabayへの直リンク）で保存された画像を、R2に保存したものへ順番に切り替える
+// 以前の形式（Pixabayへの直リンク）で保存された画像を、KVに保存したものへ順番に切り替える
 async function migrateImages() {
   for (const w of words.filter(x => /^https:\/\/([\w-]+\.)?pixabay\.com\//.test(x.imageUrl || ''))) {
     if (!await loadImage(w.id, w.imageSkip || 0, null, pixabayId(w.imageUrl))) return; // 失敗したら次回の起動時に続ける

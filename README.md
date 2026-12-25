@@ -43,9 +43,9 @@ flashcard/
 ├── functions/                ← Cloudflare Pages Functions
 │   ├── api/
 │   │   ├── translate.js      ← Gemini翻訳プロキシ（APIキー隠蔽）
-│   │   └── image.js          ← Pixabay画像検索・R2への保存（APIキー隠蔽）
+│   │   └── image.js          ← Pixabay画像検索・KVへの保存（APIキー隠蔽）
 │   └── img/
-│       └── [id].js           ← R2に保存した画像の配信
+│       └── [id].js           ← KVに保存した画像の配信
 ├── .dev.vars                 ← ローカル用APIキー（Gitにアップしない）
 ├── .gitignore
 ├── package.json
@@ -106,9 +106,9 @@ npm run dev
 5. 「Settings」→「Environment variables」に追加:
    - `PIXABAY_API_KEY` = Pixabayのキー
    - `GEMINI_API_KEY` = Google Gemini のキー
-6. 画像の保存先（R2）を設定:
-   - 「R2 Object Storage」でR2を有効化し、バケット `flashcard-images` を作成（公開設定は不要）
-   - Pagesプロジェクトの「Settings」→「Bindings」→「Add」→「R2 bucket」で、変数名 `IMAGES`、バケット `flashcard-images` を追加
+6. 画像の保存先（Workers KV、無料プランで可）を設定:
+   - 「Workers KV」で名前空間 `flashcard-images` を作成
+   - Pagesプロジェクトの「Settings」→「Bindings」→「Add」→「KV namespace」で、変数名 `IMAGES`、名前空間 `flashcard-images` を追加
    - 再デプロイすると反映される
 
 ### 更新デプロイ
@@ -130,8 +130,8 @@ git push
 | Pixabay | 画像検索 | https://pixabay.com/api/docs/ | 無料 |
 | Gemini | 翻訳（スラング・ネット用語にも強い） | https://aistudio.google.com/app/apikey | 無料枠あり |
 
-> 画像はPixabayの規約（直リンク禁止・検索結果の24時間キャッシュ）に従い、R2に保存して配信する。
-> ローカル開発では `.wrangler/` 内の擬似R2が自動で使われる。
+> 画像はPixabayの規約（直リンク禁止・検索結果の24時間キャッシュ）に従い、KVに保存して配信する。
+> ローカル開発では `.wrangler/` 内の擬似KVが自動で使われる。
 >
 > APIキーは `.dev.vars`（ローカル）と Cloudflare の環境変数（本番）にのみ保存。
 > フロントエンドのJSには一切含まれない。
