@@ -76,6 +76,23 @@ function imgBoxHtml(w) {
   return `<div class="fc-img-box">${noImgHtml(w.id, w.word)}</div>`;
 }
 
+// 自動取得が通信エラーや回数制限で失敗したら、30秒後に取り直す（同じ検索語で3回まで）
+const imgRetries = new Map(); // 「単語ID|検索語」→ { count, timer }
+function scheduleRetry(wordId, query) {
+  const key = wordId + '|' + query;
+  const r = imgRetries.get(key) || { count: 0, timer: null };
+  if (r.timer || r.count >= 3) return;
+  r.count++;
+  r.timer = setTimeout(() => {
+    r.timer = null;
+    const w = words.find(x => x.id === wordId);
+    // 待っている間に取得できた・削除された・編集されたなら何もしない
+    if (!w || imgRetries.get(key) !== r || imgQuery(w) !== query) return;
+    loadImage(wordId, w.imageSkip || 0, null, pixabayId(w.imageUrl));
+  }, 30000);
+  imgRetries.set(key, r);
+}
+
 const imgBusy = new Set(); // 連打による多重リクエストを防ぐ
 
 // skip番目の画像を取得して単語に設定する。doneMsg が null なら通知しない。
@@ -92,6 +109,9 @@ async function loadImage(wordId, skip, doneMsg, id = '') {
   imgBusy.delete(wordId);
   // 待っている間に単語が編集されたら、新しい検索語で取り直す
   if (imgQuery(w) !== query) return loadImage(wordId, 0, doneMsg);
+
+  if (result) imgRetries.delete(wordId + '|' + query);
+  else if (!doneMsg) scheduleRetry(wordId, query);
 
   if (result?.url) {
     const same = result.url === w.imageUrl;
