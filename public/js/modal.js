@@ -1,118 +1,125 @@
 // modal.js - 単語追加・編集モーダル
 
 let editId = null;
+let modalSeq = 0; // モーダルを開閉するたびに増える。保存処理中のキャンセル検出に使う
+
+function resetSaveBtn() {
+  const btn = document.getElementById('saveBtn');
+  btn.textContent = '保存';
+  btn.disabled = false;
+}
 
 function openAdd(id = null) {
-  editId = id;
-  document.getElementById('modalTitle').textContent = id ? '単語を編集' : '単語を追加';
   const w = id ? words.find(x => x.id === id) : null;
+  cancelTrans();
+  modalSeq++;
+  editId = w ? w.id : null;
+  const lang = w?.lang || 'en';
+  document.getElementById('modalTitle').textContent = w ? '単語を編集' : '単語を追加';
   document.getElementById('fw').value = w?.word || '';
-  document.getElementById('fl').value = w?.lang || 'en';
+  document.getElementById('fl').value = lang;
   document.getElementById('fd').value = w?.deck || '';
   document.getElementById('fmemo').value = w?.memo || '';
   document.getElementById('ffuri').value = w?.furigana || '';
-  setupTransFields(w?.lang || 'en', w);
+  setupTransFields(lang, w);
+  manualLang = !!w; // 編集時は登録済みの言語を尊重する
+  lastTransKey = w ? transKey(w.word, lang) : '';
+  resetSaveBtn();
   fillAllDecks();
   document.getElementById('addModal').classList.add('open');
 }
 
 function closeAdd() {
-  document.getElementById('addModal').classList.remove('open');
+  cancelTrans();
+  modalSeq++;
   editId = null;
+  document.getElementById('addModal').classList.remove('open');
 }
 
 function setupTransFields(lang, w = null) {
-  const isJa = lang === 'ja';
-  const isZh = lang === 'zh';
-  document.getElementById('furiGroup').style.display = isJa ? 'block' : 'none';
-  const tf = document.getElementById('transFields');
-  if (isJa) {
-    tf.innerHTML = `
-      <div class="form-group"><label>英語訳</label><input type="text" id="fen" placeholder="English" value="${esc(w?.translations?.en || '')}"></div>
-      <div class="form-group"><label>中国語訳</label><input type="text" id="fzh" placeholder="中文" value="${esc(w?.translations?.zh || '')}"></div>`;
-  } else if (isZh) {
-    tf.innerHTML = `
-      <div class="form-group"><label>英語訳</label><input type="text" id="fen" placeholder="English" value="${esc(w?.translations?.en || '')}"></div>
-      <div class="form-group"><label>日本語訳</label><input type="text" id="fja" placeholder="日本語" value="${esc(w?.translations?.ja || '')}"></div>`;
-  } else {
-    tf.innerHTML = `
-      <div class="form-group"><label>日本語訳</label><input type="text" id="fja" placeholder="日本語" value="${esc(w?.translations?.ja || '')}"></div>
-      <div class="form-group"><label>中国語訳</label><input type="text" id="fzh" placeholder="中文" value="${esc(w?.translations?.zh || '')}"></div>`;
-  }
+  document.getElementById('furiGroup').style.display = lang === 'ja' ? 'block' : 'none';
+  const info = { en: ['英語訳', 'English'], ja: ['日本語訳', '日本語'], zh: ['中国語訳', '中文'] };
+  document.getElementById('transFields').innerHTML = transTargets(lang).filter(t => t !== 'hira').map(t =>
+    `<div class="form-group"><label>${info[t][0]}</label><input type="text" id="${TRANS_FIELDS[t]}" placeholder="${info[t][1]}" value="${esc(w?.translations?.[t])}"></div>`
+  ).join('');
 }
 
 async function saveWord() {
-  const word = document.getElementById('fw').value.trim();
+  const val = id => document.getElementById(id)?.value.trim() || '';
+  const word = val('fw');
   if (!word) { showToast('単語を入力してください'); return; }
-  const lang = document.getElementById('fl').value;
-  const deck = document.getElementById('fd').value.trim() || 'デフォルト';
-  const memo = document.getElementById('fmemo').value.trim();
-  let furigana = lang === 'ja' ? document.getElementById('ffuri').value.trim() : '';
-  const translations = {};
-  if (lang === 'ja') {
-    const en = document.getElementById('fen')?.value.trim(); if (en) translations.en = en;
-    const zh = document.getElementById('fzh')?.value.trim(); if (zh) translations.zh = zh;
-  } else if (lang === 'zh') {
-    const en = document.getElementById('fen')?.value.trim(); if (en) translations.en = en;
-    const ja = document.getElementById('fja')?.value.trim(); if (ja) translations.ja = ja;
-  } else {
-    const ja = document.getElementById('fja')?.value.trim(); if (ja) translations.ja = ja;
-    const zh = document.getElementById('fzh')?.value.trim(); if (zh) translations.zh = zh;
-  }
 
+  const seq = modalSeq;
+  const id = editId;
   const btn = document.getElementById('saveBtn');
-  btn.textContent = '保存中...'; btn.disabled = true;
+  btn.disabled = true;
 
-  // 翻訳が未完了なら同期取得（特に英訳は画像検索に必要）
-  const needed = lang === 'ja' ? ['en', 'zh', 'hira']
-               : lang === 'zh' ? ['en', 'ja']
-               : ['ja', 'zh'];
-  const missing = needed.filter(t => {
-    if (t === 'hira') return !furigana;
-    return !translations[t];
-  });
-  if (missing.length) {
+  try {
+    const lang = document.getElementById('fl').value;
+    const targets = transTargets(lang);
+
+    // 自動翻訳が未完了なら、予約中のものは今すぐ実行し、終わるまで待つ
     btn.textContent = '翻訳中...';
-    const got = await transMulti(word, lang, missing);
-    for (const t of missing) {
-      if (t === 'hira') {
-        if (got.hira) furigana = got.hira;
-      } else if (got[t]) {
-        translations[t] = got[t];
+    clearTimeout(transTimer);
+    if (!transJob) autoTrans();
+    if (transJob) await transJob.promise;
+    if (seq !== modalSeq) return; // 待っている間にキャンセルされた
+    if (val('fw') !== word || document.getElementById('fl').value !== lang) {
+      showToast('単語が変更されたため、保存を中断しました');
+      return;
+    }
+
+    const translations = {};
+    for (const t of targets) {
+      if (t !== 'hira' && val(TRANS_FIELDS[t])) translations[t] = val(TRANS_FIELDS[t]);
+    }
+    const old = id ? words.find(x => x.id === id) : null;
+    const data = {
+      word, lang, translations,
+      deck: val('fd') || 'デフォルト',
+      memo: val('fmemo'),
+      furigana: lang === 'ja' ? val('ffuri') : '',
+      imageUrl: old?.imageUrl || null,
+      imageSkip: old?.imageSkip || 0,
+    };
+
+    // 新規・画像なし・検索語が変わったときだけ画像を取り直す（選んだ画像を保つため）
+    if (!old?.imageUrl || imgQuery(old) !== imgQuery(data)) {
+      btn.textContent = '画像検索中...';
+      const result = await getImg(imgQuery(data));
+      if (seq !== modalSeq) return;
+      if (result?.url) {
+        data.imageUrl = result.url;
+        data.imageSkip = result.index;
+      } else if (old && old.word !== word) {
+        data.imageUrl = null; // 別の単語になったので古い画像は使わない
+        data.imageSkip = 0;
       }
     }
-  }
 
-  // 画像検索クエリ: 日本語・中国語は英語訳を使用
-  const imgQ = (lang === 'ja' || lang === 'zh') ? (translations.en || word) : word;
-  btn.textContent = '画像検索中...';
-  const result = await getImg(imgQ, 0);
-  const imageUrl = result?.url || null;
-
-  const isNew = !editId;
-  if (editId) {
-    const i = words.findIndex(x => x.id === editId);
-    words[i] = { ...words[i], word, lang, deck, memo, furigana, translations, imageUrl: imageUrl || words[i].imageUrl, imageSkip: 0 };
-  } else {
-    words.push({ id: uid(), word, lang, deck, memo, furigana, translations, imageUrl, imageSkip: 0, stats: { c: 0, t: 0 } });
-  }
-
-  const savedWord = isNew ? words[words.length - 1] : words.find(x => x.id === editId);
-  save(); fillAllDecks(); closeAdd();
-  btn.textContent = '保存'; btn.disabled = false;
-  showToast(editId ? '更新しました' : '追加しました');
-
-  if (document.getElementById('page-words').classList.contains('active')) renderList();
-
-  if (document.getElementById('page-study').classList.contains('active')) {
-    if (isNew && savedWord) {
-      studyQ.push(savedWord);
-      sIdx = studyQ.length - 1;
-      renderCard();
+    let saved = old;
+    if (old) {
+      Object.assign(old, data);
     } else {
-      const qi = studyQ.findIndex(x => x.id === editId);
-      if (qi >= 0) studyQ[qi] = { ...savedWord };
+      saved = { id: uid(), ...data, stats: { c: 0, t: 0 } };
+      words.push(saved);
+    }
+    save();
+    closeAdd();
+    fillAllDecks();
+    showToast(old ? '更新しました' : '追加しました');
+
+    if (document.getElementById('page-words').classList.contains('active')) renderList();
+    if (document.getElementById('page-stats').classList.contains('active')) renderStats();
+    // 学習画面が開いていたら即座に表示
+    if (document.getElementById('page-study').classList.contains('active')) {
+      if (!old) {
+        studyQ.push(saved);
+        sIdx = studyQ.length - 1;
+      }
       renderCard();
     }
+  } finally {
+    if (seq === modalSeq || !document.getElementById('addModal').classList.contains('open')) resetSaveBtn();
   }
 }

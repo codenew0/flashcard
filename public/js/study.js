@@ -8,11 +8,13 @@ function initStudy() {
   const dv = document.getElementById('studyDeck').value;
   let pool = dv === 'all' ? [...words] : words.filter(w => (w.deck || 'デフォルト') === dv);
   if (!pool.length) {
+    studyQ = [];
+    sIdx = 0;
     document.getElementById('study-area').innerHTML =
       '<div style="text-align:center;color:var(--text3);padding:4rem;">単語を追加してください</div>';
     return;
   }
-  studyQ = pool.sort(() => Math.random() - 0.5);
+  studyQ = shuffle(pool);
   sIdx = 0;
   renderCard();
 }
@@ -52,6 +54,7 @@ function renderCard() {
       <button class="btn btn-sm" onclick="sIdx=(sIdx-1+studyQ.length)%studyQ.length;renderCard()">← 前</button>
       <button class="btn btn-sm btn-primary" onclick="sIdx=(sIdx+1)%studyQ.length;renderCard()">次 →</button>
     </div>`;
+  if (!w.imageUrl) autoLoadImage(w);
 }
 
 function flipCard() {

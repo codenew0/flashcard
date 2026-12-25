@@ -1,15 +1,20 @@
 // image.js - 画像取得（Cloudflare Worker経由でAPIキーを隠す）
 
-// Cloudflare Worker 経由で画像URLを取得
-async function getImg(word, skip = 0) {
+// 画像の検索語: Pixabayは英語検索なので、日本語・中国語は英語訳を使う
+function imgQuery(w) {
+  return w.lang === 'en' ? w.word : (w.translations?.en || w.word);
+}
+
+// { url, index, total } を返す。該当なしは url: null、通信エラーは null
+async function getImg(query, skip = 0) {
   try {
-    const res = await fetch(`/api/image?q=${encodeURIComponent(word)}&skip=${skip}`);
-    const data = await res.json();
-    if (data.url) return { url: data.url, total: data.total || 1 };
+    const res = await fetch(`/api/image?q=${encodeURIComponent(query)}&skip=${skip}`);
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    return await res.json();
   } catch (e) {
     console.warn('image fetch error', e);
+    return null;
   }
-  return null;
 }
 
 // 画像なし時のプレースホルダーHTML
@@ -21,11 +26,20 @@ function noImgHtml(id, word) {
   </div>`;
 }
 
-// 画像読み込みエラー時のハンドラ（word IDから安全に単語を引く）
+// 画像がない・読み込めない（期限切れURLなど）単語の画像を自動で取り直す。
+// 該当画像がない単語を何度も検索しないよう単語ごとに1回だけ。通信エラーなら30秒後に再挑戦できる
+const autoTried = new Set();
+async function autoLoadImage(w) {
+  if (autoTried.has(w.id)) return;
+  autoTried.add(w.id);
+  const reached = await loadImage(w.id, w.imageSkip || 0, null);
+  if (!reached) setTimeout(() => autoTried.delete(w.id), 30000);
+}
+
 function imgErr(imgEl, wordId) {
   const w = words.find(x => x.id === wordId);
-  const word = w?.word || '';
-  imgEl.parentNode.innerHTML = noImgHtml(wordId, word);
+  imgEl.parentNode.innerHTML = noImgHtml(wordId, w?.word || '');
+  if (w) autoLoadImage(w);
 }
 
 // 画像ボックスのHTML生成
@@ -40,50 +54,45 @@ function imgBoxHtml(w) {
   return `<div class="fc-img-box">${noImgHtml(w.id, w.word)}</div>`;
 }
 
-// 画像の再取得
-async function retryImage(wordId) {
+const imgBusy = new Set(); // 連打による多重リクエストを防ぐ
+
+// skip番目の画像を取得して単語に設定する。doneMsg が null なら通知しない。
+// 検索自体ができたら（該当なしも含めて）true を返す
+async function loadImage(wordId, skip, doneMsg) {
   const w = words.find(x => x.id === wordId);
-  if (!w) return;
+  if (!w || imgBusy.has(wordId)) return false;
+  imgBusy.add(wordId);
   const btn = document.getElementById('retry-' + wordId);
   if (btn) { btn.textContent = '取得中...'; btn.disabled = true; }
-  const imgQ = w.lang === 'ja' ? (w.translations?.en || w.word) : (w.lang === 'zh' ? (w.translations?.en || w.word) : w.word);
-  const result = await getImg(imgQ, 0);
+
+  const result = await getImg(imgQuery(w), skip);
+  imgBusy.delete(wordId);
+
   if (result?.url) {
+    const same = result.url === w.imageUrl;
     w.imageUrl = result.url;
-    w.imageSkip = 0;
+    w.imageSkip = result.index;
     save();
-    if (studyQ[sIdx]?.id === wordId) { studyQ[sIdx].imageUrl = result.url; renderCard(); }
-    showToast('画像を取得しました');
-  } else {
-    if (btn) { btn.textContent = '再取得'; btn.disabled = false; }
-    showToast('画像の取得に失敗しました');
+    // 表示中のカードだけを更新する（めくった状態を保つため全体は描き直さない）
+    const box = document.querySelector('#study-area .fc-img-box');
+    if (box && studyQ[sIdx]?.id === wordId) box.outerHTML = imgBoxHtml(w);
+    if (doneMsg) showToast(same ? 'ほかの画像が見つかりませんでした' : doneMsg);
+    return true;
   }
+  const btnNow = document.getElementById('retry-' + wordId);
+  if (btnNow) { btnNow.textContent = '再取得'; btnNow.disabled = false; }
+  if (doneMsg) {
+    showToast(result ? `「${imgQuery(w)}」の画像が見つかりませんでした` : '画像の取得に失敗しました。少し待ってからお試しください');
+  }
+  return !!result;
 }
 
-// 次の画像に変更
-async function nextImage(wordId) {
+function retryImage(wordId) {
+  return loadImage(wordId, 0, '画像を取得しました');
+}
+
+// 次の画像に変更（最後まで行ったら最初に戻る）
+function nextImage(wordId) {
   const w = words.find(x => x.id === wordId);
-  if (!w) return;
-  const nextSkip = ((w.imageSkip || 0) + 1) % 10;
-  showToast('画像を変更中...');
-  const imgQ = w.lang === 'ja' ? (w.translations?.en || w.word) : (w.lang === 'zh' ? (w.translations?.en || w.word) : w.word);
-  const result = await getImg(imgQ, nextSkip);
-  if (result?.url) {
-    w.imageUrl = result.url;
-    w.imageSkip = nextSkip;
-    save();
-    if (studyQ[sIdx]?.id === wordId) { studyQ[sIdx].imageUrl = result.url; studyQ[sIdx].imageSkip = nextSkip; renderCard(); }
-    showToast('画像を変更しました');
-  } else {
-    const result0 = await getImg(imgQ, 0);
-    if (result0?.url) {
-      w.imageUrl = result0.url;
-      w.imageSkip = 0;
-      save();
-      if (studyQ[sIdx]?.id === wordId) { studyQ[sIdx].imageUrl = result0.url; studyQ[sIdx].imageSkip = 0; renderCard(); }
-      showToast('最初の画像に戻りました');
-    } else {
-      showToast('画像の取得に失敗しました');
-    }
-  }
+  if (w) return loadImage(wordId, (w.imageSkip || 0) + 1, '画像を変更しました');
 }

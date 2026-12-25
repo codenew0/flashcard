@@ -50,7 +50,10 @@
     <div class="page" id="page-words">
       <div class="page-header">
         <div class="page-title">単語一覧</div>
-        <button class="btn btn-primary" onclick="openAdd()">＋ 追加</button>
+        <div style="display:flex;gap:8px;">
+          <button class="btn" onclick="nav('io')">📦 入出力</button>
+          <button class="btn btn-primary" onclick="openAdd()">＋ 追加</button>
+        </div>
       </div>
       <div class="search-row">
         <input type="text" id="searchQ" placeholder="検索..." oninput="renderList()">
@@ -93,7 +96,7 @@
           <input type="file" id="importFile" accept=".json,.csv" onchange="doImport(event)">
           <div style="font-size:12px;color:var(--text3);margin-top:1rem;line-height:1.7;">
             CSVフォーマット:<br>
-            <code style="color:var(--accent);">単語,言語(ja/en),デッキ名,英語訳,日本語訳,中国語訳,ふりがな,メモ</code>
+            <code style="color:var(--accent);">単語,言語(ja/en/zh),デッキ名,英語訳,日本語訳,中国語訳,ふりがな,メモ</code>
           </div>
         </div>
       </div>
@@ -127,7 +130,7 @@
     <div class="modal-title" id="modalTitle">単語を追加</div>
     <div class="form-group">
       <label>単語 *</label>
-      <input type="text" id="fw" placeholder="apple / りんご" oninput="onWordInput()">
+      <input type="text" id="fw" placeholder="apple / りんご / 你好" maxlength="200" oninput="onWordInput(event)" oncompositionend="onWordInput()">
     </div>
     <div class="form-row">
       <div class="form-group">
