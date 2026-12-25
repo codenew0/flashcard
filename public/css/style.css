@@ -52,7 +52,7 @@ label{font-size:12px;color:var(--text2);display:block;margin-bottom:5px;}
 .fc{width:100%;height:340px;position:relative;transform-style:preserve-3d;transition:transform 0.55s cubic-bezier(.4,0,.2,1);cursor:pointer;}
 .fc.flipped{transform:rotateY(180deg);}
 .fc-face{position:absolute;inset:0;backface-visibility:hidden;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:1.5rem;overflow:hidden;}
-.fc-back{transform:rotateY(180deg);background:var(--surface2);}
+.fc-back{overflow-y:auto;transform:rotateY(180deg);background:var(--surface2);}
 .fc-img-box{width:100%;height:150px;border-radius:var(--radius-sm);overflow:hidden;background:var(--surface3);display:flex;align-items:center;justify-content:center;margin-bottom:1rem;position:relative;flex-shrink:0;}
 .fc-img-box img{width:100%;height:100%;object-fit:cover;display:block;}
 .img-placeholder{display:flex;flex-direction:column;align-items:center;justify-content:center;width:100%;height:100%;gap:6px;}
@@ -83,6 +83,23 @@ label{font-size:12px;color:var(--text2);display:block;margin-bottom:5px;}
 .study-nav{display:flex;align-items:center;gap:10px;justify-content:center;margin-top:1rem;}
 .study-meta{text-align:center;font-size:13px;color:var(--text3);margin-top:0.5rem;}
 
+.study-keys{text-align:center;font-size:11px;color:var(--text3);margin-top:0.75rem;}
+.rb small{display:block;font-size:10px;font-weight:400;opacity:0.8;margin-top:2px;}
+.head-ctl{display:flex;gap:8px;flex-wrap:wrap;align-items:center;}
+.head-ctl select{width:150px;}
+.chk{display:flex;align-items:center;gap:5px;margin:0;cursor:pointer;}
+.chk input{width:auto;accent-color:var(--accent);}
+.today-bar{max-width:520px;margin:0 auto 1.25rem;display:flex;flex-wrap:wrap;gap:4px 16px;justify-content:center;font-size:13px;color:var(--text2);}
+.today-bar b{color:var(--accent);font-weight:500;}
+.today-bar .prog-bar{width:100%;margin-top:4px;}
+.spk{background:none;border:none;cursor:pointer;font-size:15px;line-height:1;padding:4px;vertical-align:middle;opacity:0.7;}
+.spk:hover{opacity:1;}
+.spk-big{font-size:3rem;}
+.fc-back-inner{margin:auto;width:100%;text-align:center;}
+.fc-pinyin{font-size:12px;color:var(--accent);}
+.fc-example{border-top:1px solid var(--border2);margin-top:0.75rem;padding-top:0.75rem;font-size:14px;line-height:1.5;}
+.fc-example-tr{font-size:12px;color:var(--text2);}
+
 /* Word table */
 .word-table{width:100%;border-collapse:collapse;}
 .word-table th{font-size:11px;color:var(--text3);text-align:left;padding:8px 12px;border-bottom:1px solid var(--border);letter-spacing:0.08em;}
@@ -112,6 +129,18 @@ label{font-size:12px;color:var(--text2);display:block;margin-bottom:5px;}
 .qc:hover{border-color:var(--accent);color:var(--accent);}
 .qc.correct{background:#1a3a1a;border-color:var(--accent2);color:var(--accent2);}
 .qc.wrong{background:#3a1a1a;border-color:var(--danger);color:var(--danger);}
+
+.quiz-img{display:block;width:100%;max-width:360px;height:200px;object-fit:cover;border-radius:var(--radius-sm);margin:1.25rem auto 0.75rem;}
+.quiz-form{display:flex;flex-wrap:wrap;gap:8px;max-width:480px;margin:0 auto;justify-content:center;}
+.quiz-form input.ok{border-color:var(--accent2);color:var(--accent2);opacity:1;}
+.quiz-form input.ng{border-color:var(--danger);color:var(--danger);opacity:1;}
+.quiz-missed{max-width:400px;margin:0 auto 1.5rem;text-align:left;font-size:14px;}
+.quiz-missed div{padding:8px 4px;border-bottom:1px solid var(--border);}
+.quiz-missed span{color:var(--text2);margin-left:8px;}
+
+/* Sync */
+.sync-note{font-size:13px;color:var(--text2);line-height:1.7;margin-bottom:0.75rem;}
+.sync-code{font-family:monospace;font-size:1.05rem;color:var(--accent);background:var(--surface2);border-radius:var(--radius-sm);padding:10px 14px;margin-bottom:0.75rem;user-select:all;overflow-wrap:anywhere;}
 
 /* Modal */
 .modal-bg{position:fixed;inset:0;background:rgba(0,0,0,0.75);z-index:200;display:none;align-items:center;justify-content:center;padding:1rem;}
@@ -173,7 +202,10 @@ label{font-size:12px;color:var(--text2);display:block;margin-bottom:5px;}
   .fc { height: 300px; }
   .fc-img-box { height: 120px; }
   .fc-word { font-size: 1.6rem; }
-  .fc-scene { max-width: 100%; }
+  .fc-scene { max-width: 100%; touch-action: pan-y; }
+  .main { overflow-x: hidden; }
+  .study-keys { display: none; }
+  .head-ctl select { flex: 1; min-width: 120px; width: auto; }
 
   /* 評価ボタンを大きく */
   .rb { padding: 12px 28px; font-size: 14px; }

@@ -21,7 +21,11 @@ function openAdd(id = null) {
   document.getElementById('fd').value = w?.deck || '';
   document.getElementById('fmemo').value = w?.memo || '';
   document.getElementById('ffuri').value = w?.furigana || '';
+  document.getElementById('fex').value = w?.example || '';
+  document.getElementById('fextr').value = w?.exampleTr || '';
+  document.getElementById('fpinyin').value = w?.pinyin || '';
   setupTransFields(lang, w);
+  markPinyin();
   manualLang = !!w; // 編集時は登録済みの言語を尊重する
   lastTransKey = w ? transKey(w.word, lang) : '';
   resetSaveBtn();
@@ -79,6 +83,9 @@ async function saveWord() {
       deck: val('fd') || 'デフォルト',
       memo: val('fmemo'),
       furigana: lang === 'ja' ? val('ffuri') : '',
+      pinyin: validPinyin(),
+      example: val('fex'),
+      exampleTr: val('fextr'),
       imageUrl: old?.imageUrl || null,
       imageSkip: old?.imageSkip || 0,
     };
@@ -94,7 +101,7 @@ async function saveWord() {
     if (old) {
       Object.assign(old, data);
     } else {
-      saved = { id: uid(), ...data, stats: { c: 0, t: 0 } };
+      saved = normalizeWord({ id: uid(), ...data });
       words.push(saved);
     }
     save();

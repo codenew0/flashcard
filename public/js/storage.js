@@ -28,6 +28,12 @@ function normalizeWord(x) {
     imageUrl: /^(https:\/\/|\/img\/\d+$)/.test(x.imageUrl) ? x.imageUrl : null,
     imageSkip: num(x.imageSkip),
     stats: { c: Math.min(num(x.stats?.c), t), t },
+    pinyin: str(x.pinyin), // 中国語（単語または訳）の読み
+    example: str(x.example),
+    exampleTr: str(x.exampleTr),
+    // 復習の予定。due（YYYY-MM-DD）が空なら未学習
+    srs: /^\d{4}-\d\d-\d\d$/.test(x.srs?.due) ? { step: num(x.srs.step), due: x.srs.due } : { step: 0, due: '' },
+    upd: num(x.upd), // 最後に変更した時刻（同期用）
   };
 }
 
@@ -52,6 +58,35 @@ function loadWords() {
 const isFirstVisit = localStorage.getItem(STORE_KEY) === null;
 let words = loadWords();
 
+// 同期用: 前回保存したときの内容と、削除した単語 { id: 削除時刻 }
+const snapOf = w => JSON.stringify({ ...w, upd: 0 });
+let snaps = new Map(words.map(w => [w.id, snapOf(w)]));
+let deleted = readStore('fc_deleted', {});
+
+function readStore(key, fallback) {
+  try {
+    const v = JSON.parse(localStorage.getItem(key));
+    return v && typeof v === 'object' ? v : fallback;
+  } catch (e) {
+    return fallback;
+  }
+}
+
+// 前回の保存から変わった単語に変更時刻を付け、消えた単語を記録する
+function markChanges() {
+  const now = Date.now();
+  const next = new Map();
+  let changed = false;
+  for (const w of words) {
+    const s = snapOf(w);
+    if (snaps.get(w.id) !== s) { w.upd = now; delete deleted[w.id]; changed = true; }
+    next.set(w.id, s);
+  }
+  for (const id of snaps.keys()) if (!next.has(id)) { deleted[id] = now; changed = true; }
+  snaps = next;
+  return changed;
+}
+
 // HTMLエスケープ（XSS防止）
 function esc(s) {
   if (s == null) return '';
@@ -64,8 +99,15 @@ function esc(s) {
 }
 
 function save() {
+  const changed = markChanges();
+  persist();
+  if (changed) scheduleSync();
+}
+
+function persist() {
   try {
     localStorage.setItem(STORE_KEY, JSON.stringify(words));
+    localStorage.setItem('fc_deleted', JSON.stringify(deleted));
   } catch (e) {
     console.error('save error', e);
     alert(e.name === 'QuotaExceededError'

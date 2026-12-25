@@ -1,6 +1,7 @@
 // translate.js - 翻訳APIの呼び出し（Cloudflare Worker経由でAPIキーを隠す）
 
 const TRANS_FIELDS = { en: 'fen', ja: 'fja', zh: 'fzh', hira: 'ffuri' };
+const EXTRA_FIELDS = { pinyin: 'fpinyin', example: 'fex', exampleTr: 'fextr' };
 
 let transTimer = null;
 let transJob = null;    // 実行中の翻訳 { key, promise }
@@ -34,29 +35,44 @@ function detectLang(text) {
 }
 
 function clearTransFields() {
-  Object.values(TRANS_FIELDS).forEach(id => {
+  Object.values({ ...TRANS_FIELDS, ...EXTRA_FIELDS }).forEach(id => {
     const el = document.getElementById(id);
     if (el) el.value = '';
   });
 }
 
-// 1回のAPI呼び出しで複数言語をまとめて取得
-async function transMulti(text, from, targets) {
+// 1回のAPI呼び出しで複数言語の訳と、ピンイン・例文をまとめて取得。zh は登録済みの中国語訳
+async function transMulti(text, from, targets, zh = '') {
   try {
     const res = await fetch('/api/translate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text, from, to: targets })
+      body: JSON.stringify({ text, from, to: targets, extra: true, zh })
     });
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const data = await res.json();
     if (data.degraded) showToast('Geminiが利用できないため、翻訳の精度が低いか一部が空欄の可能性があります');
-    return data.translations || {};
+    const { pinyin, example, exampleTr } = data;
+    return { ...data.translations, pinyin, example, exampleTr };
   } catch (e) {
     console.warn('translate error', e);
     showToast('翻訳に失敗しました');
     return {};
   }
+}
+
+// ピンインがどの中国語に対するものかを覚えておく（中国語訳だけ直されたときに古いピンインを残さないため）
+let pinyinFor = { zh: '', pinyin: '' };
+function currentZh() {
+  return (document.getElementById('fl').value === 'zh' ? document.getElementById('fw') : document.getElementById(TRANS_FIELDS.zh)).value.trim();
+}
+function markPinyin() {
+  pinyinFor = { zh: currentZh(), pinyin: document.getElementById(EXTRA_FIELDS.pinyin).value.trim() };
+}
+function validPinyin() {
+  const p = document.getElementById(EXTRA_FIELDS.pinyin).value.trim();
+  const zh = currentZh();
+  return !zh || (p === pinyinFor.pinyin && zh !== pinyinFor.zh) ? '' : p;
 }
 
 // 予約・実行中の自動翻訳を無効にする（実行中の結果は捨てられる）
@@ -96,7 +112,7 @@ function onLangChange() {
   schedTrans();
 }
 
-// 空の翻訳フィールドを埋める。手入力された値は上書きしない
+// 空の翻訳・ピンイン・例文を埋める。手入力された値は上書きしない
 function autoTrans() {
   const word = document.getElementById('fw').value.trim();
   const lang = document.getElementById('fl').value;
@@ -106,12 +122,23 @@ function autoTrans() {
   const job = { key: transKey(word, lang) };
   transJob = job;
   document.getElementById('transSpin').style.display = 'inline-block';
-  job.promise = transMulti(word, lang, empty).then(result => {
+  const zh = document.getElementById(TRANS_FIELDS.zh)?.value.trim() || '';
+  job.promise = transMulti(word, lang, empty, zh).then(result => {
     if (transJob !== job) return; // 待っている間に単語が変わった・閉じられた
-    for (const t of empty) {
-      const el = document.getElementById(TRANS_FIELDS[t]);
-      if (el && !el.value.trim() && result[t]) el.value = result[t];
+    const set = (id, v) => {
+      const el = document.getElementById(id);
+      if (el && !el.value.trim() && v) el.value = v;
+    };
+    for (const t of empty) set(TRANS_FIELDS[t], result[t]);
+    // 待っている間に中国語訳が手入力されたら、ピンインは合わないので使わない
+    const zhNow = lang === 'zh' ? word : document.getElementById(TRANS_FIELDS.zh).value.trim();
+    if (zhNow === (lang === 'zh' ? word : zh || result.zh)) set(EXTRA_FIELDS.pinyin, result.pinyin);
+    // 例文と訳は組なので、例文が空のときだけ両方を入れる
+    if (!document.getElementById(EXTRA_FIELDS.example).value.trim()) {
+      set(EXTRA_FIELDS.example, result.example);
+      set(EXTRA_FIELDS.exampleTr, result.exampleTr);
     }
+    markPinyin();
     transJob = null;
     document.getElementById('transSpin').style.display = 'none';
     // 新規追加なら、保存を待たずに画像を検索しておく

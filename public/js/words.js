@@ -28,8 +28,9 @@ function renderList() {
       : '';
     return `<tr>
       <td><div style="display:flex;align-items:center;">${imgThumb}<div>
-        <div style="font-weight:500;">${esc(w.word)}</div>
+        <div style="font-weight:500;">${esc(w.word)} ${speakBtn(w.word, w.lang)}</div>
         ${w.furigana ? `<div style="font-size:11px;color:var(--accent);">${esc(w.furigana)}</div>` : ''}
+        ${w.pinyin ? `<div style="font-size:11px;color:var(--accent);">${esc(w.pinyin)}</div>` : ''}
         ${w.memo ? `<div style="font-size:11px;color:var(--text3);">${esc(w.memo)}</div>` : ''}
       </div></div></td>
       <td><span class="badge badge-${esc(w.lang)}">${esc(langLabel[w.lang] || w.lang)}</span></td>
@@ -37,6 +38,7 @@ function renderList() {
       <td>${tr}</td>
       <td>${rate !== null
         ? `<div>${rate}%</div><div class="prog-bar" style="width:60px;"><div class="prog-fill" style="width:${rate}%"></div></div>`
+          + (isNewWord(w) ? '' : `<div style="font-size:11px;color:var(--text3);margin-top:3px;">復習 ${isDue(w) ? '今日' : w.srs.due.slice(5).replace('-', '/')}</div>`)
         : '<span style="color:var(--text3);">未学習</span>'}</td>
       <td style="white-space:nowrap;">
         <button class="btn btn-sm" onclick="openAdd('${esc(w.id)}')" style="margin-right:4px;">✏️</button>
@@ -54,6 +56,22 @@ function delWord(id) {
   showToast('削除しました');
 }
 
+// 裏で単語が増減したとき（同期・まとめて追加）に、表示中の画面を更新する
+function refreshPage() {
+  fillAllDecks();
+  const active = p => document.getElementById('page-' + p).classList.contains('active');
+  if (active('words')) renderList();
+  if (active('stats')) renderStats();
+  // 学習の途中ならカードはそのままにする
+  if (active('study')) {
+    if (!studyTouched || !studyQ.length) { initStudy(); return; }
+    const current = studyQ[sIdx];
+    studyQ = studyQ.filter(w => words.includes(w));
+    sIdx = Math.max(0, studyQ.indexOf(current));
+    if (studyQ[sIdx] === current) renderToday(); else renderCard();
+  }
+}
+
 function renderStats() {
   const total = words.length;
   const studied = words.filter(w => w.stats?.t > 0).length;
@@ -64,7 +82,12 @@ function renderStats() {
     <div class="stat-card"><div class="stat-val">${total}</div><div class="stat-lbl">総単語数</div></div>
     <div class="stat-card"><div class="stat-val">${studied}</div><div class="stat-lbl">学習済み</div></div>
     <div class="stat-card"><div class="stat-val">${tq}</div><div class="stat-lbl">総回答数</div></div>
-    <div class="stat-card"><div class="stat-val">${ov}%</div><div class="stat-lbl">全体正答率</div></div>`;
+    <div class="stat-card"><div class="stat-val">${ov}%</div><div class="stat-lbl">全体正答率</div></div>
+    <div class="stat-card"><div class="stat-val">${streakDays()}日</div><div class="stat-lbl">連続学習</div></div>
+    <div class="stat-card"><div class="stat-val">${studyLog[dayKey()]?.n || 0}</div><div class="stat-lbl">今日の回答数</div></div>
+    <div class="stat-card"><div class="stat-val">${reviewWords(words).length}</div><div class="stat-lbl">今日の復習</div></div>
+    <div class="stat-card"><div class="stat-val">${words.filter(w => w.srs.step >= 4).length}</div><div class="stat-lbl">定着（14日以上）</div></div>`;
+  document.getElementById('goalInput').value = getGoal();
   const decks = getDecks();
   document.getElementById('deckProg').innerHTML = decks.map(d => {
     const dw = words.filter(w => (w.deck || 'デフォルト') === d);

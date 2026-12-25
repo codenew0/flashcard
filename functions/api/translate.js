@@ -1,15 +1,16 @@
 // functions/api/translate.js
 // Cloudflare Pages Functions - 翻訳APIプロキシ（Gemini使用）
-// { text, from, to: ['en', 'zh', 'hira', ...] } → { translations: { lang: text }, degraded }
+// { text, from, to: ['en', 'zh', 'hira', ...], extra, zh } → { translations: { lang: text }, pinyin, example, exampleTr, degraded }
+// extra: true でピンイン・例文も付ける（取得できなければ省略）。zh は登録済みの中国語訳
 // degraded: true は「Geminiが失敗し、Google翻訳で補った（ふりがなは取得できない）」の意味
 
 // 無料枠はモデルごとに別なので、上限(429)や障害のときは次のモデルを使う
 const MODELS = ['gemini-3.1-flash-lite', 'gemini-2.5-flash-lite'];
 const MAX_TEXT = 200;
-const LANG_NAMES = { en: 'English', ja: 'Japanese', zh: 'Simplified Chinese' };
+export const LANG_NAMES = { en: 'English', ja: 'Japanese', zh: 'Simplified Chinese' };
 const GOOGLE_LANGS = { en: 'en', ja: 'ja', zh: 'zh-CN' };
 
-function json(data, status = 200) {
+export function json(data, status = 200) {
   return new Response(JSON.stringify(data), {
     status,
     headers: { 'Content-Type': 'application/json' },
@@ -33,9 +34,11 @@ export async function onRequestPost(context) {
   const text = typeof body?.text === 'string' ? body.text.trim() : '';
   const from = body?.from;
   const to = Array.isArray(body?.to) ? [...new Set(body.to)] : [];
+  const extra = body?.extra === true;
+  const zh = typeof body?.zh === 'string' ? body.zh.trim().slice(0, MAX_TEXT) : '';
   const validTarget = t =>
     t === 'hira' ? from === 'ja' : Object.hasOwn(LANG_NAMES, t) && t !== from;
-  if (!text || text.length > MAX_TEXT || !Object.hasOwn(LANG_NAMES, from) || !to.length || !to.every(validTarget)) {
+  if (!text || text.length > MAX_TEXT || !Object.hasOwn(LANG_NAMES, from) || !(to.length || extra) || !to.every(validTarget)) {
     return json({ error: 'invalid params' }, 400);
   }
 
@@ -48,13 +51,14 @@ export async function onRequestPost(context) {
   }
 
   let missing = to.filter(t => !translations[t]);
-  if (missing.length) {
-    const parsed = await askGemini(context.env.GEMINI_API_KEY, text, from, missing);
-    for (const t of missing) {
-      const v = typeof parsed?.[t] === 'string' ? parsed[t].trim() : '';
-      const value = t === 'hira' ? toHiragana(v) : v;
-      if (value) translations[t] = value;
-    }
+  let more = {};
+  if (missing.length || extra) {
+    const fields = wordFields(from, missing, extra, zh);
+    const prompt = `${PROMPT_HEAD}\nFill in every field for this ${LANG_NAMES[from]} word or phrase.\n\nWord: ${JSON.stringify(text)}`;
+    const { pinyin, example, exampleTr, ...found } =
+      cleanFields(await askGemini(context.env.GEMINI_API_KEY, prompt, fieldSchema(fields)), fields);
+    Object.assign(translations, found);
+    more = { pinyin, example, exampleTr };
   }
 
   // Geminiで足りないものはGoogle翻訳で補う（ふりがなは非対応）
@@ -64,10 +68,12 @@ export async function onRequestPost(context) {
     if (v) translations[t] = v;
   }));
 
-  return json({ translations, degraded: missing.length > 0 });
+  // ピンインはGeminiの中国語訳に対するものなので、Google翻訳で補った場合は使わない
+  if (missing.includes('zh')) delete more.pinyin;
+  return json({ translations, ...more, degraded: missing.length > 0 });
 }
 
-function isSameHost(origin, url) {
+export function isSameHost(origin, url) {
   try {
     return new URL(origin).host === new URL(url).host;
   } catch (e) {
@@ -76,29 +82,60 @@ function isSameHost(origin, url) {
 }
 
 // カタカナをひらがなに変換。かな以外（漢字など）が含まれる場合は空文字を返す
-function toHiragana(s) {
+export function toHiragana(s) {
   const h = s.replace(/[\u30a1-\u30f6]/g, c => String.fromCharCode(c.charCodeAt(0) - 0x60));
   return /^[\u3041-\u3096ー・\s]+$/.test(h) ? h : '';
 }
 
-async function askGemini(key, text, from, targets) {
+// 1単語について Gemini に求める項目 { 項目名: 説明 }
+// extra: ピンイン・例文・例文の訳も求める。zh: 登録済みの中国語訳（ピンインをこれに合わせる）
+export function wordFields(from, targets, extra, zh = '') {
+  const f = {};
+  for (const t of targets) {
+    f[t] = t === 'hira'
+      ? 'reading of the word in hiragana only'
+      : LANG_NAMES[t] + ' translation only: no explanations, notes, romanization or alternatives in parentheses';
+  }
+  if (extra) {
+    f.pinyin = 'pinyin with tone marks of ' + (from === 'zh' ? 'the word' : zh ? 'the Chinese text ' + JSON.stringify(zh) : 'your Chinese translation');
+    f.example = `one short, natural ${LANG_NAMES[from]} example sentence for beginners that uses the word`;
+    f.exampleTr = `${LANG_NAMES[from === 'ja' ? 'en' : 'ja']} translation of the example sentence`;
+  }
+  return f;
+}
+
+// Geminiの回答から使える値だけを取り出す
+export function cleanFields(raw, fields) {
+  const out = {};
+  for (const k of Object.keys(fields)) {
+    const v = typeof raw?.[k] === 'string' ? raw[k].trim().slice(0, 300) : '';
+    const value = k === 'hira' ? toHiragana(v)
+      : k === 'pinyin' && !/^[\p{Script=Latin}\p{M}\s'’,.·-]+$/u.test(v) ? ''
+      : v;
+    if (value) out[k] = value;
+  }
+  return out;
+}
+
+export const PROMPT_HEAD = `You are a dictionary for language learners.
+Words may be slang or internet terms: if so, translate the meaning actually used, with a natural equivalent, not a literal translation.`;
+
+export function fieldSchema(fields) {
+  const keys = Object.keys(fields);
+  return {
+    type: 'OBJECT',
+    properties: Object.fromEntries(keys.map(k => [k, { type: 'STRING', description: fields[k] }])),
+    required: keys,
+    propertyOrdering: keys,
+  };
+}
+
+// responseSchema の形のJSONを返す。形式を強制しないと、壊れたJSONが返ることがある
+export async function askGemini(key, prompt, schema, timeout = 10000) {
   if (!key) {
     console.error('GEMINI_API_KEY not set');
     return null;
   }
-  const shape = targets.map(t => t === 'hira'
-    ? '  "hira": "reading of the word in hiragana only"'
-    : `  "${t}": "${LANG_NAMES[t]} translation"`).join(',\n');
-  const prompt = `You are a dictionary for language learners. Translate the ${LANG_NAMES[from]} word or phrase below.
-It may be slang or an internet term: if so, translate the meaning actually used, with a natural equivalent, not a literal translation.
-Each value must contain only the translation itself: no explanations, notes, romanization or alternatives in parentheses.
-Respond with ONLY a JSON object in this shape:
-{
-${shape}
-}
-
-Word: ${JSON.stringify(text)}`;
-
   for (const model of MODELS) {
     try {
       const res = await fetch(
@@ -112,15 +149,10 @@ Word: ${JSON.stringify(text)}`;
               temperature: 0.1,
               thinkingConfig: { thinkingBudget: 0 },
               responseMimeType: 'application/json',
-              // 形式を強制しないと、余分な「}」などが付いた壊れたJSONが返ることがある
-              responseSchema: {
-                type: 'OBJECT',
-                properties: Object.fromEntries(targets.map(t => [t, { type: 'STRING' }])),
-                required: targets,
-              },
+              responseSchema: schema,
             },
           }),
-          signal: AbortSignal.timeout(10000),
+          signal: AbortSignal.timeout(timeout),
         }
       );
       if (res.ok) {

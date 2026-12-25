@@ -3,6 +3,10 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#1a1a1a">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" type="image/png" href="/icon-192.png">
+<link rel="apple-touch-icon" href="/icon-192.png">
 <title>語学フラッシュカード</title>
 <link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho:wght@400;600&family=DM+Sans:wght@400;500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/css/style.css">
@@ -18,7 +22,8 @@
     <div class="sidebar-sep"></div>
     <div class="sidebar-label">管理</div>
     <div class="nav-item" onclick="openAdd()"><span>➕</span> 単語を追加</div>
-    <div class="nav-item" onclick="nav('io')"><span>📦</span> インポート/エクスポート</div>
+    <div class="nav-item" onclick="openBulk()"><span>📋</span> まとめて追加</div>
+    <div class="nav-item" onclick="nav('io')"><span>📦</span> 同期・入出力</div>
   </aside>
   <main class="main">
 
@@ -26,11 +31,18 @@
     <div class="page active" id="page-study">
       <div class="page-header">
         <div class="page-title">フラッシュカード学習</div>
-        <div style="display:flex;gap:8px;">
-          <select id="studyDeck" onchange="initStudy()" style="width:160px;"></select>
-          <button class="btn btn-primary" onclick="initStudy()">シャッフル</button>
+        <div class="head-ctl">
+          <select id="studyMode" onchange="initStudy()" aria-label="学習する単語">
+            <option value="review">今日の復習</option>
+            <option value="weak">苦手な単語</option>
+            <option value="all">すべての単語</option>
+          </select>
+          <select id="studyDeck" onchange="initStudy()" aria-label="デッキ"></select>
+          <button class="btn" onclick="initStudy()">シャッフル</button>
+          <label class="chk"><input type="checkbox" id="autoSpeak" onchange="setAutoSpeak(this.checked)"> 自動で発音</label>
         </div>
       </div>
+      <div class="today-bar" id="todayBar"></div>
       <div id="study-area"></div>
     </div>
 
@@ -38,8 +50,16 @@
     <div class="page" id="page-quiz">
       <div class="page-header">
         <div class="page-title">クイズモード</div>
-        <div style="display:flex;gap:8px;">
-          <select id="quizDeck" style="width:160px;"></select>
+        <div class="head-ctl">
+          <select id="quizType" aria-label="クイズの種類">
+            <option value="mix">おまかせ</option>
+            <option value="meaning">意味 → 単語</option>
+            <option value="reverse">単語 → 意味</option>
+            <option value="image">画像 → 単語</option>
+            <option value="listen">音声 → 単語</option>
+            <option value="typing">入力する</option>
+          </select>
+          <select id="quizDeck" aria-label="デッキ"></select>
           <button class="btn btn-primary" onclick="startQuiz()">スタート</button>
         </div>
       </div>
@@ -50,8 +70,9 @@
     <div class="page" id="page-words">
       <div class="page-header">
         <div class="page-title">単語一覧</div>
-        <div style="display:flex;gap:8px;">
-          <button class="btn" onclick="nav('io')">📦 入出力</button>
+        <div class="head-ctl">
+          <button class="btn" onclick="nav('io')">📦 入出力・同期</button>
+          <button class="btn" onclick="openBulk()">まとめて追加</button>
           <button class="btn btn-primary" onclick="openAdd()">＋ 追加</button>
         </div>
       </div>
@@ -77,12 +98,20 @@
     <div class="page" id="page-stats">
       <div class="page-header"><div class="page-title">学習統計</div></div>
       <div class="stats-grid" id="statsGrid"></div>
+      <div class="card" style="margin-bottom:1rem;display:flex;align-items:center;gap:10px;font-size:13px;">
+        <label for="goalInput" style="margin:0;font-size:13px;">1日の目標（回答数）</label>
+        <input type="number" id="goalInput" min="1" max="999" onchange="setGoal(this.value)" style="width:90px;">
+      </div>
       <div class="card"><div style="font-size:13px;color:var(--text2);margin-bottom:1rem;">デッキ別進捗</div><div id="deckProg"></div></div>
     </div>
 
     <!-- インポート/エクスポート -->
     <div class="page" id="page-io">
-      <div class="page-header"><div class="page-title">インポート / エクスポート</div></div>
+      <div class="page-header"><div class="page-title">同期・インポート / エクスポート</div></div>
+      <div class="card" style="margin-bottom:1.5rem;">
+        <div style="font-size:15px;font-weight:500;margin-bottom:8px;">📱 端末間の同期</div>
+        <div id="syncBox"></div>
+      </div>
       <div class="io-grid">
         <div class="card">
           <div style="font-size:15px;font-weight:500;margin-bottom:8px;">エクスポート</div>
@@ -96,7 +125,7 @@
           <input type="file" id="importFile" accept=".json,.csv" onchange="doImport(event)">
           <div style="font-size:12px;color:var(--text3);margin-top:1rem;line-height:1.7;">
             CSVフォーマット:<br>
-            <code style="color:var(--accent);">単語,言語(ja/en/zh),デッキ名,英語訳,日本語訳,中国語訳,ふりがな,メモ</code>
+            <code style="color:var(--accent);">単語,言語(ja/en/zh),デッキ名,英語訳,日本語訳,中国語訳,ふりがな,メモ,ピンイン,例文,例文の訳</code>
           </div>
         </div>
       </div>
@@ -157,10 +186,22 @@
         <label>ひらがな（ふりがな）</label>
         <input type="text" id="ffuri" placeholder="例: りんご">
       </div>
+      <div class="form-group">
+        <label>ピンイン（中国語の読み）</label>
+        <input type="text" id="fpinyin" placeholder="例: píng guǒ">
+      </div>
+      <div class="form-group">
+        <label>例文</label>
+        <input type="text" id="fex" placeholder="自動で入ります">
+      </div>
+      <div class="form-group" style="margin-bottom:0;">
+        <label>例文の訳</label>
+        <input type="text" id="fextr" placeholder="自動で入ります">
+      </div>
     </div>
     <div class="form-group">
       <label>メモ（任意）</label>
-      <input type="text" id="fmemo" placeholder="例文・補足など">
+      <input type="text" id="fmemo" placeholder="補足など">
     </div>
     <div class="modal-footer">
       <button class="btn" onclick="closeAdd()">キャンセル</button>
@@ -169,16 +210,51 @@
   </div>
 </div>
 
+<!-- まとめて追加モーダル -->
+<div class="modal-bg" id="bulkModal">
+  <div class="modal">
+    <div class="modal-title">まとめて追加</div>
+    <div class="form-group">
+      <label for="bulkText">単語（1行に1つ）</label>
+      <textarea id="bulkText" rows="8" placeholder="apple&#10;図書館&#10;你好"></textarea>
+    </div>
+    <div class="form-row">
+      <div class="form-group">
+        <label for="bulkLang">言語</label>
+        <select id="bulkLang">
+          <option value="auto">自動で判定</option>
+          <option value="en">すべて英語</option>
+          <option value="ja">すべて日本語</option>
+          <option value="zh">すべて中国語</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label for="bulkDeck">デッキ名</label>
+        <input type="text" id="bulkDeck" placeholder="例: 食べ物" list="deckDL">
+      </div>
+    </div>
+    <div class="sync-note" id="bulkMsg"></div>
+    <div class="modal-footer">
+      <button class="btn" onclick="closeBulk()">閉じる</button>
+      <button class="btn btn-primary" id="bulkBtn" onclick="saveBulk()">追加</button>
+    </div>
+  </div>
+</div>
+
 <div class="toast" id="toast"></div>
 
 <script src="/js/storage.js"></script>
+<script src="/js/srs.js"></script>
+<script src="/js/speech.js"></script>
 <script src="/js/translate.js"></script>
 <script src="/js/image.js"></script>
 <script src="/js/study.js"></script>
 <script src="/js/quiz.js"></script>
 <script src="/js/words.js"></script>
 <script src="/js/modal.js"></script>
+<script src="/js/bulk.js"></script>
 <script src="/js/io.js"></script>
+<script src="/js/sync.js"></script>
 <script src="/js/app.js"></script>
 </body>
 </html>

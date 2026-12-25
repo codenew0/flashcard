@@ -15,11 +15,11 @@ function exportJSON() {
 }
 
 function exportCSV() {
-  const rows = [['単語', '言語', 'デッキ', '英語訳', '日本語訳', '中国語訳', 'ふりがな', 'メモ']];
+  const rows = [['単語', '言語', 'デッキ', '英語訳', '日本語訳', '中国語訳', 'ふりがな', 'メモ', 'ピンイン', '例文', '例文の訳']];
   words.forEach(w => rows.push([
     w.word, w.lang, w.deck || '',
     w.translations?.en || '', w.translations?.ja || '', w.translations?.zh || '',
-    w.furigana || '', w.memo || ''
+    w.furigana || '', w.memo || '', w.pinyin || '', w.example || '', w.exampleTr || ''
   ]));
   const csv = rows.map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\r\n');
   download('\uFEFF' + csv, 'text/csv;charset=utf-8', 'flashcards.csv');
@@ -51,7 +51,7 @@ function csvToWords(text) {
   return rows.map(c => ({
     word: c[0], lang: c[1]?.trim().toLowerCase(), deck: c[2]?.trim() || 'インポート',
     translations: { en: c[3], ja: c[4], zh: c[5] },
-    furigana: c[6], memo: c[7],
+    furigana: c[6], memo: c[7], pinyin: c[8], example: c[9], exampleTr: c[10],
   }));
 }
 
