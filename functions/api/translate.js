@@ -3,7 +3,8 @@
 // { text, from, to: ['en', 'zh', 'hira', ...] } → { translations: { lang: text }, degraded }
 // degraded: true は「Geminiが失敗し、Google翻訳で補った（ふりがなは取得できない）」の意味
 
-const MODEL = 'gemini-2.5-flash-lite';
+// 無料枠はモデルごとに別なので、上限(429)や障害のときは次のモデルを使う
+const MODELS = ['gemini-3.1-flash-lite', 'gemini-2.5-flash-lite'];
 const MAX_TEXT = 200;
 const LANG_NAMES = { en: 'English', ja: 'Japanese', zh: 'Simplified Chinese' };
 const GOOGLE_LANGS = { en: 'en', ja: 'ja', zh: 'zh-CN' };
@@ -98,11 +99,10 @@ ${shape}
 
 Word: ${JSON.stringify(text)}`;
 
-  // 混雑(5xx)のときだけ1回再試行する
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (const model of MODELS) {
     try {
       const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`,
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
@@ -125,13 +125,14 @@ Word: ${JSON.stringify(text)}`;
       );
       if (res.ok) {
         const data = await res.json();
-        return JSON.parse(data.candidates?.[0]?.content?.parts?.[0]?.text || 'null');
+        const parsed = JSON.parse(data.candidates?.[0]?.content?.parts?.[0]?.text || 'null');
+        if (parsed) return parsed;
+        console.error('Gemini empty response', model);
+      } else {
+        console.error('Gemini error', model, res.status);
       }
-      console.error('Gemini error', res.status);
-      if (res.status < 500) return null;
     } catch (e) {
-      console.error('Gemini request failed', e.name);
-      return null;
+      console.error('Gemini request failed', model, e.name);
     }
   }
   return null;
